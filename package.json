@@ -1,0 +1,28 @@
+{
+  "name": "combus",
+  "private": true,
+  "description": "Public Combus bus: Supabase Edge Function + Cloudflare Worker front. Tooling only; the app itself is Deno/TypeScript.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "login": "sh scripts/login.sh",
+    "test": "sh scripts/test.sh",
+    "migrate": "sh scripts/migrate.sh",
+    "deploy:function": "node_modules/.bin/supabase functions deploy combus --remote=\"${PROJECT_REF:-bvcbnjfapxwwgwsnaszq}\" --use-api --yes",
+    "deploy:worker": "sh scripts/deploy-worker.sh",
+    "deploy": "npm run test && npm run deploy:function && npm run deploy:worker",
+    "secrets:push": "sh scripts/secrets-push.sh",
+    "worker:secret": "sh scripts/worker-secret.sh",
+    "bootstrap-code": "sh scripts/bootstrap-code.sh",
+    "health": "sh scripts/health.sh",
+    "logs": "cd worker && WRANGLER_SEND_METRICS=false ../node_modules/.bin/wrangler tail combus",
+    "rollback:worker": "cd worker && WRANGLER_SEND_METRICS=false ../node_modules/.bin/wrangler rollback"
+  },
+  "devDependencies": {
+    "deno": "2.9.9",
+    "supabase": "3.5.0",
+    "wrangler": "4.172.1"
+  }
+}
