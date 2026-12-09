@@ -3,7 +3,7 @@
     "postgres": "npm:postgres@4.2.0",
     "zod": "npm:zod@4.6.7",
     "@modelcontextprotocol/sdk/": "npm:/@modelcontextprotocol/sdk@1.32.2/",
-    "@simplewebauthn/server": "npm:@simplewebauthn/server@14.2.0",
+    "@simplewebauthn/server": "npm:@simplewebauthn/server@14.1.0",
     "@std/assert": "jsr:@std/assert@1.0.19",
     "@std/crypto": "jsr:@std/crypto@1.0.5"
   },

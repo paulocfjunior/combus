@@ -3,6 +3,7 @@
 // because MCP clients present Combus tokens, not Supabase JWTs.
 import { createHandler, json } from "./src/app.ts";
 import { loadConfig } from "./src/config.ts";
+import { createConsole } from "./src/console.ts";
 import { Attestor, DataCipher, SecretHasher } from "./src/crypto.ts";
 import { connect } from "./src/db.ts";
 import { OAuth } from "./src/oauth.ts";
@@ -18,7 +19,8 @@ async function init() {
   const attestor = await Attestor.fromPkcs8(cfg.attestationKey);
   const bus = new Bus(sql, cipher, attestor);
   const oauth = new OAuth(sql, hasher, cfg);
-  return createHandler({ cfg, sql, bus, oauth, hasher });
+  const consoleRoutes = createConsole({ cfg, sql, oauth, hasher });
+  return createHandler({ cfg, sql, bus, oauth, hasher, console: consoleRoutes });
 }
 
 Deno.serve(async (req) => {
