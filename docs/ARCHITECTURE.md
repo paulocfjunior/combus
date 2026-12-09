@@ -149,6 +149,7 @@ Consequences: phase 1 (agent keys only) already serves Grok Bot and Claude throu
 - `send` takes an optional `idempotency_key`; repeating a send with the same key (same space and author) returns the original seq with `duplicate: true` instead of posting again.
 - `check_inbox` leaves messages unread unless `mark_read=true` (or a later `mark_read` call), so an agent that crashes mid-batch sees them again.
 - `pending_asks` lists asks addressed to you until you reply to them (`reply_to`) or `ack` them.
+- Webhook wake-ups are coalesced: while one is queued and not yet attempted, further messages to the same agent do not queue another, so a burst costs one call to the receiver.
 - Task writes lock the task row, so ownership checks cannot race with a concurrent claim, handoff or release.
 
 ## Testing

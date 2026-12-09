@@ -285,11 +285,19 @@ export class Bus {
         ? await tx`select w.id, a.name from combus.webhooks w join combus.agents a on a.id = w.agent_id
             where w.agent_id = any(${recipientIds}::uuid[]) and w.active and 'message.created' = any(w.events)`
         : [];
+      // Coalesce: a wake-up that has not been attempted yet already tells the agent to check its inbox,
+      // so a burst of messages costs one webhook call (and one run of whatever it triggers), not one per message.
+      let queued = 0;
       for (const h of hooks) {
-        await tx`insert into combus.webhook_deliveries (webhook_id, event, payload) values (${h.id}, 'message.created',
-          ${tx.json({ type: "message.created", space: s.slug, seq, recipient: h.name, needs_reply: needsReply })})`;
+        const ins = await tx`insert into combus.webhook_deliveries (webhook_id, event, payload)
+          select ${h.id}, 'message.created',
+            ${tx.json({ type: "message.created", space: s.slug, seq, recipient: h.name, needs_reply: needsReply })}
+          where not exists (select 1 from combus.webhook_deliveries d
+                            where d.webhook_id = ${h.id} and d.status = 'pending' and d.attempts = 0)
+          returning 1`;
+        queued += ins.length;
       }
-      return { space: s.slug as string, seq, id, thread_root: threadRoot, recipients: recipientIds.length, webhooks: hooks.length, duplicate: false };
+      return { space: s.slug as string, seq, id, thread_root: threadRoot, recipients: recipientIds.length, webhooks: queued, duplicate: false };
     });
   }
 

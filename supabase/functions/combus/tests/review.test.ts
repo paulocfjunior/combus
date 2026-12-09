@@ -143,3 +143,21 @@ Deno.test("review: MCP body cap holds without Content-Length (chunked)", async (
     await db.close();
   }
 });
+
+Deno.test("review: a burst of messages queues one wake-up per webhook until it is attempted", async () => {
+  const { db, alice, bob } = await setup("rv_coalesce");
+  try {
+    const bobId = bob.kind === "agent" ? bob.agentId : "";
+    await db.admin`insert into combus.webhooks (agent_id, url, secret_ct, secret_key_id) values (${bobId}, 'https://hooks.example.test/w', '\\x00'::bytea, 'k1')`;
+    const sends = [];
+    for (let i = 0; i < 5; i++) sends.push(await db.bus.send(alice, { space: "proj", to: ["bob"], body: "m" + i }));
+    assertEquals(sends.map((x) => x.webhooks), [1, 0, 0, 0, 0]);
+    // once the queued wake-up has been attempted, the next message queues a fresh one
+    await db.admin`update combus.webhook_deliveries set attempts = 1`;
+    assertEquals((await db.bus.send(alice, { space: "proj", to: ["bob"], body: "later" })).webhooks, 1);
+    const [{ n }] = await db.admin`select count(*)::int as n from combus.webhook_deliveries`;
+    assertEquals(n, 2);
+  } finally {
+    await db.close();
+  }
+});
