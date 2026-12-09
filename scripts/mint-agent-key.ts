@@ -1,6 +1,7 @@
 // Operator path for deployments without the owner console (for example while running on
 // the platform's default domain, which cannot serve HTML): create an agent if needed and
-// mint a scoped, expiring agent key. Run from a trusted machine with the function's
+// mint a scoped, expiring agent key. Agent keys are off unless COMBUS_AGENT_KEYS_ENABLED=true;
+// OAuth is the default. Lifetime is capped by COMBUS_AGENT_KEY_MAX_DAYS (default 30). Run from a trusted machine with the function's
 // environment. The key is printed once; store it in the client's connector settings.
 //   deno run --allow-env --allow-net --config supabase/functions/combus/deno.json \
 //     scripts/mint-agent-key.ts <agent-name> [days=30] [scopes=bus:read,bus:write,tasks:write]

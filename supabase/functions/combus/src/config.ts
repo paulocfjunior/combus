@@ -27,6 +27,10 @@ export interface Config {
   /** Shared secret a trusted front (the Worker) sends in PROXY_SECRET_HEADER; null when the function is reached directly. */
   proxySecret: string | null;
   allowedMcpOrigins: string[];
+  /** Static agent keys are opt-in: OAuth is the default way for MCP clients to authenticate. */
+  agentKeysEnabled: boolean;
+  /** Longest lifetime an agent key may be minted with (default 30 days). */
+  agentKeyMaxDays: number;
   htmlAllowed: boolean;
 }
 
@@ -83,6 +87,8 @@ export function loadConfig(env: (k: string) => string | undefined): Config {
     maxPendingClients: num("COMBUS_MAX_PENDING_CLIENTS", 5, 1, 50),
     clientIpHeader,
     proxySecret,
+    agentKeysEnabled: (env("COMBUS_AGENT_KEYS_ENABLED") ?? "false") === "true",
+    agentKeyMaxDays: num("COMBUS_AGENT_KEY_MAX_DAYS", 30, 1, 365),
     allowedMcpOrigins: (env("COMBUS_ALLOWED_MCP_ORIGINS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     // Supabase rewrites text/html GET responses to text/plain on its default domain,
     // so the console only works behind a custom domain or a front proxy.

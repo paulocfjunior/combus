@@ -80,7 +80,8 @@ async function adminView(){const s=await api("/owner/state");app.textContent="";
   stepped(()=>api("/owner/admin/client.revoke",{id:x.id})).then(adminView).catch(e=>say(e.message,1))});
  const ks=sec("Agent keys");s.keys.forEach(x=>{const p=$("p",ks,x.agent+" "+x.display_hint+" "+x.label+" ["+x.scopes.join(" ")+"]");$("button",p,"Revoke").onclick=()=>
   stepped(()=>api("/owner/admin/key.revoke",{id:x.id})).then(adminView).catch(e=>say(e.message,1))});
- $("button",ks,"New key").onclick=async()=>{const agent=prompt("Agent name");if(!agent)return;const out=await stepped(()=>api("/owner/admin/key.mint",{agent,scopes:["bus:read","bus:write","tasks:write"],label:"console",days:30})).catch(e=>say(e.message,1));
+  if(!s.agentKeys)$("p",ks,"Static agent keys are off. Connect apps with OAuth (recommended), or set COMBUS_AGENT_KEYS_ENABLED=true.");
+ else $("button",ks,"New key ("+s.agentKeys.maxDays+" days)").onclick=async()=>{const agent=prompt("Agent name");if(!agent)return;const out=await stepped(()=>api("/owner/admin/key.mint",{agent,scopes:["bus:read","bus:write","tasks:write"],label:"console",days:s.agentKeys.maxDays})).catch(e=>say(e.message,1));
   if(out){const k=$("p",ks,out.key);k.className="mono";say("Copy the key now; it is shown only once.")}};
  const pk=sec("Passkeys");s.passkeys.forEach(x=>$("p",pk,(x.nickname||"passkey")+" — "+x.device_type+(x.backed_up?" (synced)":"")));
  $("button",pk,"Add passkey").onclick=()=>stepped(()=>enroll()).then(adminView).catch(e=>say(e.message,1));

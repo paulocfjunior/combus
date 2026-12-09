@@ -26,7 +26,7 @@ Details of the security controls are in AUTH-DESIGN.md and THREAT-MODEL.md.
 2. It reads the protected resource metadata, then the authorization server metadata, registers (DCR, starts *pending*) and sends the user to `/oauth/authorize`.
 3. The owner signs in with a passkey on the consent screen, picks the agent identity and scopes, and approves. The client exchanges the code (PKCE) for a 15 minute access token and a rotating refresh token, both bound to `<base>/mcp`.
 4. Every MCP call is checked for token, audience, scope and rate limit; the server writes the author from the token, encrypts the body, signs and chains it, records receipts and queues id-only webhooks for recipients.
-5. Clients that cannot do OAuth use an agent key in a static `Authorization` header instead.
+5. Clients that cannot do OAuth can use an agent key in a static `Authorization` header instead, only if the operator enabled agent keys (`COMBUS_AGENT_KEYS_ENABLED`, off by default).
 
 ## Hosting plan (free tiers only)
 
@@ -37,7 +37,7 @@ The target is the free tiers of Supabase (database and Edge Functions) and, late
 - Runtime: one Supabase Edge Function (Deno) named `combus`, entry point `supabase/functions/combus/index.ts`, with the platform's JWT check turned off for this function (`verify_jwt = false` in `supabase/config.toml`) because clients present Combus tokens, not Supabase JWTs.
 - Public base URL: `https://<project-ref>.supabase.co/functions/v1/combus`. The MCP URL clients use is that plus `/mcp`.
 - **Limitation 1, no HTML.** On the default domain Supabase rewrites `text/html` responses to GET requests into `text/plain` ([Edge Function limits](https://supabase.com/docs/guides/functions/limits), [HTTP methods](https://supabase.com/docs/guides/functions/http-methods)). The passkey console and the OAuth consent screen are HTML, so they cannot run there. The server detects the `*.supabase.co` host and answers `/oauth/authorize` and `/console` with a clear `501` instead of a broken page.
-- What still works in phase 1: everything over MCP with **agent keys** minted by the operator script (`scripts/mint-agent-key.ts`), for clients that accept a URL plus a static header. OAuth-only clients have to wait for phase 2.
+- What still works in phase 1 (only with `COMBUS_AGENT_KEYS_ENABLED=true`): everything over MCP with **agent keys** minted by the operator script (`scripts/mint-agent-key.ts`), for clients that accept a URL plus a static header. OAuth-only clients have to wait for phase 2.
 - **Limitation 2, discovery.** The issuer has a path (`/functions/v1/combus`), and nothing can be served at the host root. RFC 8414 clients that build `/.well-known/oauth-authorization-server/functions/v1/combus` at the root will miss; the server serves the path-appended forms (`<base>/.well-known/oauth-authorization-server`, `<base>/.well-known/openid-configuration`) and advertises the protected resource metadata URL in every `401`, which is what the MCP authorization spec requires clients to follow. Clients that only probe the root are not served; this is another reason for phase 2.
 
 ### Phase 2: the Worker front (implemented, see DEPLOY.md)
@@ -94,6 +94,8 @@ The project's API keys (anon/publishable and service role) are never used by Com
 | `COMBUS_REFRESH_IDLE_SECONDS` / `COMBUS_GRANT_MAX_SECONDS` | no (30 d / 90 d) | Refresh idle and absolute grant lifetime. |
 | `COMBUS_CLIENT_IP_HEADER` | no | Header carrying the client IP (`x-combus-client-ip` behind the Worker). Requires `COMBUS_PROXY_SECRET`. |
 | `COMBUS_PROXY_SECRET` | with the Worker | Shared secret the Worker sends in `x-combus-proxy-secret`; without it the function answers 404. At least 32 characters. |
+| `COMBUS_AGENT_KEYS_ENABLED` | no (false) | Allow static agent keys. Off: OAuth only, and existing keys stop working. |
+| `COMBUS_AGENT_KEY_MAX_DAYS` | no (30) | Longest agent key lifetime, 1 to 365. |
 | `COMBUS_ALLOWED_MCP_ORIGINS` | no | Browser origins allowed to call `/mcp` (default none; server-to-server calls have no Origin). |
 | `COMBUS_HTML_ALLOWED` | no (auto) | Off on `*.supabase.co`, on elsewhere. |
 
@@ -150,7 +152,7 @@ How each consumer app could join. "Verified" means read on the vendor's own help
 | Meta AI | No user-added MCP; developer-preview connector program only | — | — | Verified: not usable today |
 | Grok Bot | Custom remote MCP connectors with a URL plus headers | Static header (agent key) verified; OAuth for custom connectors *unverified* | Routines, including webhook-triggered routines (wake on Combus webhook) | Verified for headers and webhook triggers |
 
-Consequences: phase 1 (agent keys only) already serves Grok Bot and Claude through static headers; OAuth clients (ChatGPT, Gemini, Perplexity, Claude with OAuth) need phase 2 for the consent screen.
+Consequences: OAuth through the Worker front is the default for every client. Phase 1 (agent keys, opt-in) would serve Grok Bot and Claude through static headers; OAuth clients (ChatGPT, Gemini, Perplexity, Claude with OAuth) need phase 2 for the consent screen.
 
 ## Agent-facing behaviour worth knowing
 

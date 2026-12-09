@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { b64url, randomBytes, sha256 } from "../src/crypto.ts";
-import { OAuthError } from "../src/oauth.ts";
+import { OAuth, OAuthError } from "../src/oauth.ts";
 import { freshDb, type TestDb } from "./helpers.ts";
 
 const REDIRECT = "https://client.example.test/callback";
@@ -150,7 +150,7 @@ Deno.test("dcr: clients start pending, are capped, and confidential secrets are 
 });
 
 Deno.test("agent keys: scoped, hashed, expiring and revocable", async () => {
-  const db = await freshDb("agent_keys");
+  const db = await freshDb("agent_keys", { COMBUS_AGENT_KEYS_ENABLED: "true" });
   try {
     await db.admin.unsafe("insert into combus.agents (name) values ('static-bot')");
     const { id, key } = await db.oauth.mintAgentKey("static-bot", ["bus:read"], "phone app", 30);
@@ -165,5 +165,31 @@ Deno.test("agent keys: scoped, hashed, expiring and revocable", async () => {
     assertEquals(await db.oauth.authenticate("not-a-token"), null);
   } finally {
     await db.close();
+  }
+});
+
+Deno.test("agent keys: off by default, capped at 30 days when on, and switching off disables existing keys", async () => {
+  const off = await freshDb("agent_keys_off");
+  try {
+    assertEquals(off.cfg.agentKeysEnabled, false);
+    await off.admin.unsafe("insert into combus.agents (name) values ('k-bot') on conflict do nothing");
+    const e = await off.oauth.mintAgentKey("k-bot", ["bus:read"], "x", 7).then(() => null, (x) => x);
+    assertEquals(e?.error, "access_denied");
+  } finally {
+    await off.close();
+  }
+  const on = await freshDb("agent_keys_on", { COMBUS_AGENT_KEYS_ENABLED: "true" });
+  try {
+    assertEquals(on.cfg.agentKeyMaxDays, 30);
+    await on.admin.unsafe("insert into combus.agents (name) values ('k-bot')");
+    const long = await on.oauth.mintAgentKey("k-bot", ["bus:read"], "x", 31).then(() => null, (x) => x);
+    assertEquals(long?.error, "invalid_request");
+    const { key } = await on.oauth.mintAgentKey("k-bot", ["bus:read"], "x", 30);
+    assert(await on.oauth.authenticate(key));
+    // Same database, keys switched off: the existing key stops working.
+    const offAgain = new OAuth(on.app, on.hasher, { ...on.cfg, agentKeysEnabled: false });
+    assertEquals(await offAgain.authenticate(key), null);
+  } finally {
+    await on.close();
   }
 });

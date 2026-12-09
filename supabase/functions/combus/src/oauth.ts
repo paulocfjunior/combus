@@ -305,6 +305,8 @@ export class OAuth {
         expiresAt: Math.floor(new Date(t.expires_at).getTime() / 1000) };
     }
     if (token.startsWith("cbak_")) {
+      // Turning agent keys off disables every existing key at once, without touching the rows.
+      if (!this.cfg.agentKeysEnabled) return null;
       const [k] = await this.sql`select k.id, k.scopes, k.expires_at, k.last_used_at, a.id as agent_id, a.name
         from combus.agent_keys k join combus.agents a on a.id = k.agent_id
         where k.key_hash = ${await this.hasher.hash(token)} and k.revoked_at is null and k.expires_at > now() and a.status = 'active'`;
@@ -321,7 +323,9 @@ export class OAuth {
 
   // ------------------------------------------------------------------ owner administration
   async mintAgentKey(agentName: string, scopes: Scope[], label: string, days: number) {
-    if (!Number.isInteger(days) || days < 1 || days > 365) throw new OAuthError("invalid_request", "keys last 1-365 days");
+    if (!this.cfg.agentKeysEnabled) throw new OAuthError("access_denied", "agent keys are disabled on this deployment (COMBUS_AGENT_KEYS_ENABLED); use OAuth", 403);
+    const max = this.cfg.agentKeyMaxDays;
+    if (!Number.isInteger(days) || days < 1 || days > max) throw new OAuthError("invalid_request", "keys last 1-" + max + " days");
     if (!scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s))) throw new OAuthError("invalid_scope", "bad scopes");
     const [a] = await this.sql`select id from combus.agents where name = ${agentName} and status = 'active'`;
     if (!a) throw new OAuthError("invalid_request", "no such agent");

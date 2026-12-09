@@ -165,7 +165,7 @@ Deno.test("console: passkey sign-in checks challenge, origin and counter", async
 });
 
 Deno.test("console: sessions enforce origin, CSRF token, step-up and idle timeout", async () => {
-  const db = await freshDb("con_sess");
+  const db = await freshDb("con_sess", { COMBUS_AGENT_KEYS_ENABLED: "true" });
   try {
     const h = setup(db);
     const { auth } = await enrollOwner(db, h);

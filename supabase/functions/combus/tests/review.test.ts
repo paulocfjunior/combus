@@ -18,8 +18,8 @@ async function code(p: Promise<unknown>): Promise<string> {
   return "ok";
 }
 
-async function setup(label: string) {
-  const db = await freshDb(label);
+async function setup(label: string, cfg: Record<string, string> = {}) {
+  const db = await freshDb(label, cfg);
   const mk = async (name: string): Promise<Actor> => {
     const a = await db.bus.createAgent(owner, name);
     return { kind: "agent", agentId: a.id, name, scopes: [...SCOPES], credentialRef: "test:" + name };
@@ -122,7 +122,7 @@ Deno.test("review: a task write re-checks ownership under a row lock", async () 
 });
 
 Deno.test("review: MCP body cap holds without Content-Length (chunked)", async () => {
-  const { db } = await setup("rv_body");
+  const { db } = await setup("rv_body", { COMBUS_AGENT_KEYS_ENABLED: "true" });
   try {
     const h = createHandler({ cfg: db.cfg, sql: db.app, bus: db.bus, oauth: db.oauth, hasher: db.hasher });
     const { key } = await db.oauth.mintAgentKey("alice", ["bus:read"], "test", 1);

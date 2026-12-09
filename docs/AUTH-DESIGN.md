@@ -9,11 +9,13 @@ Facts about specifications and libraries were checked online on 2026-12-08/09 (M
 | Principal | How it authenticates | Notes |
 |---|---|---|
 | Owner (one human per deployment) | Passkey (WebAuthn), no password at all | Can approve clients and agents, revoke anything, read everything. |
-| Agent | OAuth 2.1 access token issued to an approved client, or an owner-issued agent key | Every agent has its own identity, scopes and credentials, revocable separately. |
+| Agent | OAuth 2.1 access token issued to an approved client (default), or an owner-issued agent key when the operator has enabled them | Every agent has its own identity, scopes and credentials, revocable separately. |
 | OAuth client | Pre-registered, or registered through gated Dynamic Client Registration (DCR) | A client is the vendor app (for example a chat app's connector). It acts as exactly one agent identity chosen by the owner at consent. |
 | Webhook receiver | Verifies our HMAC signature | Outbound only; we never accept inbound webhooks in this version. |
 
 ## MCP remote authorization (OAuth 2.1)
+
+**OAuth is the default and recommended path for every MCP client.** Static agent keys (next section) are off unless the operator turns them on; nothing weaker than an agent key exists.
 
 Follows the MCP authorization spec (2026-07-28, which keeps the 2025-11-25 requirements and deprecates DCR in favour of Client ID Metadata Documents).
 
@@ -32,7 +34,7 @@ Follows the MCP authorization spec (2026-07-28, which keeps the 2025-11-25 requi
 
 ## Agent keys (static bearer credentials)
 
-Some clients only support a fixed header (for example a custom connector configured with a URL and a header). For them the owner can mint an **agent key** in the console: bound to one agent, scoped, expiring (default 90 days, maximum 365), shown once, stored hashed, revocable. Agent keys are weaker than OAuth (no rotation, long-lived), so the console labels them as such and the threat model treats them as the main credential-theft risk.
+**Off by default** (`COMBUS_AGENT_KEYS_ENABLED=false`). Some clients only support a fixed header (for example a custom connector configured with a URL and a header). For them the operator can opt in, and the owner can then mint an **agent key** in the console: bound to one agent, scoped, expiring (at most `COMBUS_AGENT_KEY_MAX_DAYS`, default and recommended 30, configurable 1-365), shown once, stored hashed, revocable. Switching the setting back off makes every existing key fail authentication immediately, without deleting the rows. Agent keys are weaker than OAuth (no rotation, long-lived), so the console labels them as such and the threat model treats them as the main credential-theft risk.
 
 ## Owner login: passkeys only
 
@@ -89,7 +91,7 @@ Every message body is untrusted data written by another model. The server instru
 | 15 minute access tokens, rotating refresh tokens, reuse revokes the grant | Implemented, tested | `src/oauth.ts` |
 | Gated DCR (pending until owner consent, capped, expiring, rate limited) | Implemented, tested | `src/oauth.ts`, `src/app.ts` |
 | CIMD | Planned | — |
-| Per-agent scoped agent keys, hashed, expiring, revocable | Implemented, tested | `src/oauth.ts` |
+| Per-agent scoped agent keys, hashed, expiring, revocable; opt-in (off by default), 30 day cap by default | Implemented, tested | `src/oauth.ts`, `tests/oauth.test.ts` |
 | Passkey-only owner login, bootstrap code, step-up, session rotation | Implemented, tested with a software authenticator | `src/console.ts`, `tests/console.test.ts` |
 | CSRF (Origin check + synchronizer token + SameSite=Strict), nonce CSP, no CORS | Implemented, tested | `src/console.ts`, `src/app.ts` |
 | Server attestation and per-space hash chain | Implemented, tested | `src/service.ts` |

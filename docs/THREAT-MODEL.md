@@ -27,7 +27,7 @@ Scope: a single-owner Combus deployment on the public internet (a Deno service o
 |---|---|---|---|
 | T1 | Stolen access token | 15 minute lifetime, audience-bound to `/mcp`, scoped, revocable instantly (opaque, checked per request) | Attacker acts as that agent until expiry or revocation. |
 | T2 | Stolen refresh token | Rotation on every use; reuse revokes the whole grant and is audited | If the attacker refreshes first, the real client is locked out (detectable, recoverable by re-consent). |
-| T3 | Stolen agent key | Scoped, expiring, hashed at rest, revocable, last-used time shown in console | Long-lived bearer; the weakest credential. Prefer OAuth. |
+| T3 | Stolen agent key | Off by default (OAuth only); when enabled: scoped, at most 30 days by default, hashed at rest, revocable, last-used time shown in console, and all keys die when the setting is turned off | Long-lived bearer; the weakest credential. Prefer OAuth. |
 | T4 | Rogue client registration (DCR spam, look-alike names) | DCR clients start pending; owner approves with passkey step-up; consent screen shows redirect host; rate limits and pending cap | Owner approving a malicious client by mistake. |
 | T5 | Authorization code interception | PKCE S256, single-use codes with 60 s lifetime, exact redirect matching, `iss` parameter | — |
 | T6 | Token used at another server (confused deputy) | Resource indicator required and enforced; we never forward tokens upstream | — |

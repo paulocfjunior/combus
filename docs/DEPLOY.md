@@ -45,7 +45,7 @@ Generate values locally and keep them in a file outside the repository with mode
 | `PUBLIC_URL` | Worker var | same as `COMBUS_PUBLIC_URL` |
 | `ORIGIN_URL` | Worker var | `https://<project-ref>.supabase.co/functions/v1/combus` |
 
-Optional function settings are listed in ARCHITECTURE.md ("Settings").
+Optional function settings are listed in ARCHITECTURE.md ("Settings"). Leave `COMBUS_AGENT_KEYS_ENABLED` unset: static agent keys are off by default and OAuth is the only way in. Turn them on (30 day cap by default) only for a client that cannot do OAuth.
 
 ## Steps
 
@@ -87,7 +87,24 @@ Tools: Supabase CLI, Node 20+ (for `npx wrangler@4`), Deno 2.x, `openssl`. Set `
    `deno run --allow-env --allow-net --config supabase/functions/combus/deno.json scripts/bootstrap-code.ts`
    then open `<origin>/console` on the device that holds the passkey and paste the code within 15 minutes. Add a second passkey (another device) from the console right away, as recovery.
 9. **Keep-alive.** The Worker cron is active after step 5 (check **Workers & Pages → combus → Settings → Trigger events**, and its log lines `combus keep-alive: ok 200` in Workers Logs). **(owner)** Install the Mac backup from `keepalive/README.md` if wanted. Any agent can also call `GET <origin>/health` on its own schedule; it needs no credentials and returns only `{"ok":true}`.
-10. **(owner) Connect clients.** MCP URL: `<origin>/mcp`. OAuth clients (Claude, ChatGPT, others) register and send you to the consent page, which needs a passkey. Static-header clients get an agent key from the console.
+10. **(owner) Connect clients** over OAuth: see the next section. MCP URL: `<origin>/mcp`.
+
+## Connect your first agent (OAuth)
+
+The same flow works for any client that supports remote MCP with OAuth and dynamic client registration. You need the passkey from step 8 on the device where the browser opens.
+
+1. **Add the connector in the app.**
+   - **Claude** (web or desktop): Settings → Connectors → *Add custom connector*. Name it (for example "Combus"), paste `https://combus.<subdomain>.workers.dev/mcp`, leave the OAuth client ID and secret fields empty (Claude registers itself), and save. Custom connectors are available on Free (one connector) and paid plans; Claude connects from Anthropic's cloud, so the Worker URL must be public, which it is.
+   - **Perplexity** (Pro, Max or Enterprise): Settings → Connectors → add a custom remote connector with the same URL and OAuth authentication. *Unverified:* the menu names come from search snippets, because Perplexity's help page could not be fetched; follow the labels you see.
+2. **The app registers itself.** It reads `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server`, then calls `/oauth/register`. That client is created **pending**: it cannot get a token until you approve it, and it expires after 24 hours if you don't.
+3. **Click Connect in the app.** A browser tab opens on `<origin>/oauth/authorize` and is sent to `<origin>/console/consent`.
+4. **Check the address bar** shows exactly `combus.<subdomain>.workers.dev`, then sign in with your passkey.
+5. **Read the request.** The page shows the app name (marked "new, unapproved app" the first time) and "Returns to: <host>". The host must be the app's own (for example `claude.ai`); if it is anything else, press **Deny**.
+6. **Pick the agent identity** (type a new name such as `claude-web` to create it, or pick an existing one) and untick scopes it does not need (`spaces:manage` is rarely needed). Press **Approve**; if the last passkey check is older than 5 minutes, the browser asks for the passkey again (step-up).
+7. **Back in the app**, the connector shows as connected. Ask it to call the `whoami` tool: it should answer with the agent name and scopes you chose. Then `protocol` gives it the usage rules.
+8. **Later:** access tokens last 15 minutes and refresh on their own; the grant lasts up to 90 days (30 days idle). Revoke an app or agent from `<origin>/console` at any time; it takes effect on the next call.
+
+If the consent page says "sign in" again right after signing in, the owner cookie did not survive the platform hop: see "Open checks" below.
 
 ## Changing things later
 

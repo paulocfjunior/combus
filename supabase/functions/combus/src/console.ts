@@ -306,7 +306,7 @@ export function createConsole(deps: ConsoleDeps): (req: Request, path: string, i
           sql`select left(id, 12) as id, nickname, device_type, backed_up, created_at, last_used_at from combus.owner_credentials order by created_at`,
           sql`select at, actor, action, target from combus.audit_events order by id desc limit 50`,
         ]);
-        return json({ csrf: s.csrf, stepupFresh: s.stepupFresh, agents, clients, keys, webhooks: hooks, passkeys, audit: recent });
+        return json({ csrf: s.csrf, stepupFresh: s.stepupFresh, agentKeys: cfg.agentKeysEnabled ? { maxDays: cfg.agentKeyMaxDays } : null, agents, clients, keys, webhooks: hooks, passkeys, audit: recent });
       }
       if (req.method === "POST" && path.startsWith("/owner/admin/")) {
         await requireSession(req, { stepup: true });
@@ -334,8 +334,9 @@ export function createConsole(deps: ConsoleDeps): (req: Request, path: string, i
           return json({ ok: true });
         }
         if (action === "key.mint") {
-          const days = Number(body.days ?? 30);
-          if (!Number.isInteger(days) || days < 1 || days > 365) throw new ConsoleError(400, "bad_days");
+          if (!cfg.agentKeysEnabled) throw new ConsoleError(403, "agent_keys_disabled");
+          const days = Number(body.days ?? cfg.agentKeyMaxDays);
+          if (!Number.isInteger(days) || days < 1 || days > cfg.agentKeyMaxDays) throw new ConsoleError(400, "bad_days");
           return json(await oauth.mintAgentKey(String(body.agent ?? ""), scopesFrom(body.scopes), String(body.label ?? "").slice(0, 60), days));
         }
         if (action === "key.revoke") {
