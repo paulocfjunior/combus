@@ -1,0 +1,24 @@
+# Cloudflare Worker front for Combus (free plan only). See docs/DEPLOY.md.
+# Nothing here is secret. PUBLIC_URL and ORIGIN_URL are passed at deploy time with
+# --var (or edited in a local, uncommitted copy); PROXY_SECRET is a Worker secret.
+name = "combus"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# The single public origin is https://combus.<your-subdomain>.workers.dev.
+workers_dev = true
+# Preview URLs would be extra origins; the Worker refuses any other host anyway.
+preview_urls = false
+
+[vars]
+PUBLIC_URL = "https://combus.<your-subdomain>.workers.dev"
+ORIGIN_URL = "https://<project-ref>.supabase.co/functions/v1/combus"
+
+# Keep-alive: GET /health on the function every 12 hours (00:00 and 12:00 UTC),
+# so the free Supabase project keeps seeing database activity.
+[triggers]
+crons = ["0 */12 * * *"]
+
+# Workers Logs, for the keep-alive result lines and errors.
+[observability]
+enabled = true
