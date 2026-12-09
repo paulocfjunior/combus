@@ -6,6 +6,22 @@ import postgres from "postgres";
 import { Attestor, b64url, DataCipher, randomBytes, toB64 } from "../src/crypto.ts";
 import { connect, type Sql } from "../src/db.ts";
 import { Bus } from "../src/service.ts";
+import { type Config, loadConfig } from "../src/config.ts";
+import { SecretHasher } from "../src/crypto.ts";
+import { OAuth } from "../src/oauth.ts";
+
+/** A config with random per-run secrets (nothing fixed is ever committed). */
+export function testConfig(overrides: Record<string, string> = {}): Config {
+  const env: Record<string, string> = {
+    COMBUS_PUBLIC_URL: "https://bus.example.test/functions/v1/combus",
+    COMBUS_DB_URL: "postgres://unused",
+    COMBUS_TOKEN_PEPPER: toB64(randomBytes(32)),
+    COMBUS_DATA_KEYS: "k1:" + toB64(randomBytes(32)),
+    COMBUS_ATTESTATION_KEY: toB64(randomBytes(48)),
+    ...overrides,
+  };
+  return loadConfig((k) => env[k]);
+}
 
 const host = Deno.env.get("COMBUS_TEST_PGHOST");
 if (!host) throw new Error("set COMBUS_TEST_PGHOST to a local test Postgres");
@@ -21,6 +37,9 @@ export interface TestDb {
   attestor: Attestor;
   dbName: string;
   appPassword: string;
+  cfg: Config;
+  hasher: SecretHasher;
+  oauth: OAuth;
   close(): Promise<void>;
 }
 
@@ -32,7 +51,7 @@ async function psql(db: string, file: string) {
   if (!out.success) throw new Error("migration failed: " + new TextDecoder().decode(out.stderr));
 }
 
-export async function freshDb(label: string): Promise<TestDb> {
+export async function freshDb(label: string, cfgOverrides: Record<string, string> = {}): Promise<TestDb> {
   const dbName = "combus_t_" + label.replace(/[^a-z0-9_]/g, "_") + "_" + b64url(randomBytes(4)).toLowerCase().replace(/[^a-z0-9]/g, "x");
   const root = postgres({ host, port, user, database: "postgres", onnotice: () => {} });
   await root.unsafe("create database " + dbName);
@@ -49,8 +68,11 @@ export async function freshDb(label: string): Promise<TestDb> {
   const cipher = await DataCipher.fromSpec("k1:" + toB64(randomBytes(32)) + ",k0:" + toB64(randomBytes(32)));
   const attestor = await Attestor.fromPkcs8(await Attestor.generatePkcs8());
   const bus = new Bus(app, cipher, attestor);
+  const cfg = testConfig(cfgOverrides);
+  const hasher = await SecretHasher.create(cfg.tokenPepper);
+  const oauth = new OAuth(app, hasher, cfg);
   return {
-    admin, app, bus, cipher, attestor, dbName, appPassword,
+    admin, app, bus, cipher, attestor, dbName, appPassword, cfg, hasher, oauth,
     async close() {
       await app.end();
       await admin.end();
