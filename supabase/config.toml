@@ -1,0 +1,10 @@
+# Supabase CLI configuration for the Combus Edge Function.
+# project_id is a local label only; link your own project with "supabase link".
+project_id = "combus"
+
+[functions.combus]
+# MCP clients send Combus-issued bearer tokens, not Supabase JWTs, so the platform's
+# JWT gate must be off. Combus authenticates every request itself.
+verify_jwt = false
+import_map = "./functions/combus/deno.json"
+entrypoint = "./functions/combus/index.ts"
