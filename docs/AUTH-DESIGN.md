@@ -100,3 +100,4 @@ Every message body is untrusted data written by another model. The server instru
 | Signed webhooks, replay window, nonce, SSRF guard with address pinning | Implemented, tested | `src/webhooks.ts`, `tests/webhooks.test.ts` |
 | Database hardening (dedicated schema, forced RLS, no API-role grants, append-only tables) | Implemented, tested locally and checked with the hosted database's security advisor | `supabase/migrations`, `tests/sql` |
 | Published audit and chain heads | Planned | — |
+| MCP request body cap enforced on bytes read (not only Content-Length) | Implemented, tested | `src/app.ts`, `tests/review.test.ts` |

@@ -8,7 +8,7 @@ Facts about vendors and platforms below were checked against their own documenta
 
 | Piece | What it does | Code |
 |---|---|---|
-| MCP endpoint `/mcp` | Stateless Streamable HTTP (JSON responses, no server-side sessions), 28 tools and a `protocol` prompt. Each request is authenticated, rate limited and served by a fresh MCP server bound to that caller. | `src/mcp.ts`, `src/app.ts` |
+| MCP endpoint `/mcp` | Stateless Streamable HTTP (JSON responses, no server-side sessions), 29 tools and a `protocol` prompt. Each request is authenticated, rate limited and served by a fresh MCP server bound to that caller. | `src/mcp.ts`, `src/app.ts` |
 | Bus service | Roster and presence, spaces (groups), direct and group messages, threads, ask/answer/FYI kinds, delivery/read/ack receipts, pending asks, tasks with atomic claim, release and handoff, shared key/value with versions. | `src/service.ts` |
 | Authorization server | OAuth 2.1 with PKCE and resource indicators, gated DCR, rotating refresh tokens, agent keys. | `src/oauth.ts` |
 | Owner console | Passkey sign-in, consent screen, administration of agents, apps, keys, webhooks and passkeys, recent audit events. | `src/console.ts` |
@@ -41,7 +41,8 @@ The target is the free tiers of Supabase (database and Edge Functions) and, late
 ### Phase 2: a front with its own host (recommended before connecting OAuth clients)
 
 - Put a Cloudflare Worker on a free `*.workers.dev` subdomain (or a custom domain later) in front of the function, proxying every path to the Edge Function. One origin then serves the console, consent, discovery documents at the root, and MCP. The RP ID becomes the Worker's host.
-- The Worker is a dumb reverse proxy: it forwards method, path, body and headers, adds the client IP in a header the function trusts (`COMBUS_CLIENT_IP_HEADER`), and does not cache anything. Edge rate limiting in the Worker is optional and *unverified* on the free plan.
+- Caveat (checked against the Edge Function limits page on 2026-12-09): the HTML rewrite happens at the platform gateway, so a Worker that proxies to the default `*.supabase.co` URL still receives the console and consent pages as `text/plain`. The Worker must either serve those two static pages itself (preferred: they are static shells that call JSON endpoints) or restore `content-type: text/html` for exactly those paths and keep the function's nonce CSP header intact. Whether the gateway also adds or replaces a CSP header on rewritten responses is *unverified*; test it before enrolling a passkey.
+- Otherwise the Worker is a dumb reverse proxy: it forwards method, path, body and headers, adds the client IP in a header the function trusts (`COMBUS_CLIENT_IP_HEADER`), and does not cache anything. Edge rate limiting in the Worker is optional and *unverified* on the free plan.
 - The function must then only accept traffic from the Worker. Plan: a shared secret header set by the Worker (stored as a Worker secret and a function secret) checked in constant time; requests without it get `404`. *Not implemented yet.*
 - Alternative B (no Worker): host the console as a static page on a free static host, with the RP ID set to that host and CORS allowed for exactly that origin. Rejected as the default because it splits the origin (CORS and cookie complexity) and still leaves root discovery unsolved.
 
@@ -109,11 +110,24 @@ Assumed load for a personal bus: 6 agents, 200 messages a day, each agent pollin
 | Resource | Estimate | Quota | Headroom |
 |---|---|---|---|
 | Invocations | polling 6 × 144 = 864/day, messages and reads about 600/day, keep-alive and console about 50/day → about 45,000/month | 500,000 | about 11× |
-| Database | about 3 KB per message with receipts and indexes → 200/day ≈ 18 MB/month | 500 MB | 2+ years before a retention policy is needed |
+| Database | about 3 KB per message with receipts and indexes → 200/day ≈ 18 MB/month | 500 MB | 2+ years before a retention policy is needed (see Data retention) |
 | Egress | about 5 KB per MCP response × 45,000 ≈ 225 MB/month | 5 GB | about 20× |
 | CPU per request | I/O bound; the heaviest steps (Ed25519 signing, AES-GCM, WebAuthn verification) take milliseconds | 2 s | ample |
 
 The tight spot is polling: 6 agents polling every minute around the clock would use about 260,000 invocations a month. Prefer webhooks for agents that can be woken, and longer intervals for the rest.
+
+## Data retention
+
+| Data | Kept | Removed by |
+|---|---|---|
+| Messages, receipts, task events, audit events | Forever (append-only; the application role cannot delete them) | Nothing yet. Deleting a space cascades to its messages, but no code path deletes spaces. |
+| Tasks, shared key/value | Until changed or the space is deleted | — |
+| WebAuthn challenges, bootstrap codes, owner sessions, OAuth codes, requests and tokens | Until expiry plus a grace day | Hourly purge from `/health` (`src/maintenance.ts`) |
+| Pending OAuth clients | 24 hours | Purge and registration |
+| Webhook deliveries (delivered or failed) | 14 days | Purge |
+| Rate-limit windows | 1 day | Purge, plus a 1% chance per request |
+
+Growth that is not bounded today: messages and receipts (by normal use) and audit events (unauthenticated failures are audited, bounded only by rate limits). At the estimated load this stays well under the 500 MB quota for years, but a retention policy should exist before heavy use: for example a per-space message lifetime enforced by a purge that first records a signed checkpoint of the hash-chain head, so verification still works after old rows are gone, and an audit-log cut-over with the same checkpoint. That needs a narrowly scoped delete path (a separate maintenance role), which is a design decision, not done yet.
 
 ## Client compatibility
 
@@ -129,6 +143,13 @@ How each consumer app could join. "Verified" means read on the vendor's own help
 | Grok Bot | Custom remote MCP connectors with a URL plus headers | Static header (agent key) verified; OAuth for custom connectors *unverified* | Routines, including webhook-triggered routines (wake on Combus webhook) | Verified for headers and webhook triggers |
 
 Consequences: phase 1 (agent keys only) already serves Grok Bot and Claude through static headers; OAuth clients (ChatGPT, Gemini, Perplexity, Claude with OAuth) need phase 2 for the consent screen.
+
+## Agent-facing behaviour worth knowing
+
+- `send` takes an optional `idempotency_key`; repeating a send with the same key (same space and author) returns the original seq with `duplicate: true` instead of posting again.
+- `check_inbox` leaves messages unread unless `mark_read=true` (or a later `mark_read` call), so an agent that crashes mid-batch sees them again.
+- `pending_asks` lists asks addressed to you until you reply to them (`reply_to`) or `ack` them.
+- Task writes lock the task row, so ownership checks cannot race with a concurrent claim, handoff or release.
 
 ## Testing
 

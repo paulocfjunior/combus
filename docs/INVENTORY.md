@@ -43,7 +43,7 @@ This document lists what the source contains and decides, item by item, whether 
 | Messages | send, message, bus_log, message_provenance, thread_unread | **Keep**: send, get_message, read_space, read_thread, pending_asks, receipts, verify_message. |
 | Routing to the human | put_through, handback | **Drop** (voice/phone routing). The owner is just another participant in the console. |
 | Succession | handoff, assume | **Generalize** into task_handoff; mailbox succession deferred. |
-| Tasks | task_create, task_update, task_history, task_note_add, task_list | **Keep + extend**: task_create, task_list, task_claim, task_release, task_handoff, task_update, task_history. |
+| Tasks | task_create, task_update, task_history, task_note_add, task_list | **Keep + extend**: task_create, task_list, task_get (history), task_note, task_claim, task_release, task_handoff, task_update. |
 | Shared state | flag_get, flag_set | **Keep** as kv_get, kv_set. |
 | Schedules | schedule_create, schedule_list, schedule_cancel | **Defer**. |
 | Approvals | approvals_pending | **Drop**. |
