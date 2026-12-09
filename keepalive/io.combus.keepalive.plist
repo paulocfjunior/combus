@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template. Replace __SCRIPT__ and __PUBLIC_URL__ (see README.md), then install with launchctl bootstrap. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.combus.keepalive</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>__SCRIPT__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>COMBUS_PUBLIC_URL</key>
+    <string>__PUBLIC_URL__</string>
+  </dict>
+  <!-- Every 12 hours, and once when loaded (login or bootstrap). A sleeping Mac runs a missed interval on wake. -->
+  <key>StartInterval</key>
+  <integer>43200</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+</dict>
+</plist>
