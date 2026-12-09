@@ -8,6 +8,9 @@ import { Attestor, DataCipher, SecretHasher } from "./src/crypto.ts";
 import { connect } from "./src/db.ts";
 import { OAuth } from "./src/oauth.ts";
 import { Bus } from "./src/service.ts";
+import { Webhooks } from "./src/webhooks.ts";
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
 let handler: ((req: Request) => Promise<Response>) | null = null;
 
@@ -19,8 +22,12 @@ async function init() {
   const attestor = await Attestor.fromPkcs8(cfg.attestationKey);
   const bus = new Bus(sql, cipher, attestor);
   const oauth = new OAuth(sql, hasher, cfg);
-  const consoleRoutes = createConsole({ cfg, sql, oauth, hasher });
-  return createHandler({ cfg, sql, bus, oauth, hasher, console: consoleRoutes });
+  const webhooks = new Webhooks(sql, cipher);
+  const consoleRoutes = createConsole({ cfg, sql, oauth, hasher, webhooks });
+  const background = (p: Promise<unknown>) => {
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime) EdgeRuntime.waitUntil(p);
+  };
+  return createHandler({ cfg, sql, bus, oauth, hasher, console: consoleRoutes, dispatch: () => webhooks.run(10), background });
 }
 
 Deno.serve(async (req) => {

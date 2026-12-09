@@ -16,6 +16,10 @@ export interface Deps {
   oauth: OAuth;
   hasher: SecretHasher;
   console?: (req: Request, path: string, ip: string) => Promise<Response | null>;
+  /** Runs due webhook deliveries; called in the background after /mcp and /health requests. */
+  dispatch?: () => Promise<unknown>;
+  /** Keeps background work alive after the response (EdgeRuntime.waitUntil on Supabase). */
+  background?: (p: Promise<unknown>) => void;
 }
 
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -117,6 +121,11 @@ export function authServerMetadata(cfg: Config) {
 
 export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
   const { cfg, sql, bus, oauth, hasher } = deps;
+  const kick = () => {
+    if (!deps.dispatch) return;
+    const p = deps.dispatch().catch((e) => console.error("webhook dispatch failed", e instanceof Error ? e.name : "unknown"));
+    (deps.background ?? (() => {}))(p);
+  };
   const prmUrl = cfg.publicUrl + "/.well-known/oauth-protected-resource/mcp";
 
   const unauthorized = (error?: string) => {
@@ -144,6 +153,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
       }
       if (req.method === "GET" && path === "/health") {
         await sql`select 1`;
+        kick();
         return json({ ok: true });
       }
 
@@ -217,6 +227,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         const res = await transport.handleRequest(req, {
           authInfo: { token, clientId: who.actor.credentialRef, scopes, expiresAt: who.expiresAt, resource: new URL(cfg.mcpResource) },
         });
+        kick();
         return withHeaders(res);
       }
 

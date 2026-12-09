@@ -18,6 +18,8 @@ import type { Sql } from "./db.ts";
 import { type OAuth, OAuthError } from "./oauth.ts";
 import { rateLimit } from "./ratelimit.ts";
 import { SCOPES, type Scope } from "./service.ts";
+import { BusError } from "./errors.ts";
+import type { Webhooks } from "./webhooks.ts";
 
 export const SESSION_COOKIE = "__Host-combus_owner";
 export const SESSION_ABSOLUTE_S = 8 * 3600;
@@ -31,6 +33,7 @@ export interface ConsoleDeps {
   sql: Sql;
   oauth: OAuth;
   hasher: SecretHasher;
+  webhooks?: Webhooks;
 }
 
 interface Session {
@@ -67,7 +70,7 @@ function sessionCookie(value: string, maxAge: number): string {
 }
 
 export function createConsole(deps: ConsoleDeps): (req: Request, path: string, ip: string) => Promise<Response | null> {
-  const { cfg, sql, oauth, hasher } = deps;
+  const { cfg, sql, oauth, hasher, webhooks } = deps;
 
   const csrfFor = async (sessionId: string) => b64url((await hasher.hash("csrf:" + sessionId)).slice(0, 24));
 
@@ -338,12 +341,21 @@ export function createConsole(deps: ConsoleDeps): (req: Request, path: string, i
           await oauth.revokeAgentKey(uuid(body.id));
           return json({ ok: true });
         }
+        if (action === "webhook.create" && webhooks) {
+          const events = Array.isArray(body.events) ? body.events.map(String) : undefined;
+          return json(await webhooks.create(String(body.agent ?? ""), String(body.url ?? ""), events));
+        }
+        if (action === "webhook.delete" && webhooks) {
+          await webhooks.remove(uuid(body.id));
+          return json({ ok: true });
+        }
         throw new ConsoleError(404, "unknown_action");
       }
       return json({ error: "not_found" }, 404);
     } catch (e) {
       if (e instanceof ConsoleError) return json({ error: e.code }, e.status);
       if (e instanceof OAuthError) return json({ error: e.error, error_description: e.description }, e.status);
+      if (e instanceof BusError) return json({ error: e.code, error_description: e.message }, e.code === "not_found" ? 404 : 400);
       throw e;
     }
   };

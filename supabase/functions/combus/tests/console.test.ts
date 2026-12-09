@@ -2,6 +2,7 @@ import { assert, assertEquals } from "@std/assert";
 import { createHandler } from "../src/app.ts";
 import { createBootstrapCode, createConsole } from "../src/console.ts";
 import { b64url, fromB64url, randomBytes, sha256 } from "../src/crypto.ts";
+import { Webhooks } from "../src/webhooks.ts";
 import { freshDb, type TestDb } from "./helpers.ts";
 
 // ------------------------------------------------------------------ a minimal software authenticator (ES256, "none" attestation)
@@ -83,7 +84,8 @@ class Browser {
 }
 
 function setup(db: TestDb) {
-  const consoleRoutes = createConsole({ cfg: db.cfg, sql: db.app, oauth: db.oauth, hasher: db.hasher });
+  const webhooks = new Webhooks(db.app, db.cipher, { resolve: () => Promise.resolve(["93.184.216.34"]), transport: () => Promise.resolve({ status: 204 }) });
+  const consoleRoutes = createConsole({ cfg: db.cfg, sql: db.app, oauth: db.oauth, hasher: db.hasher, webhooks });
   return createHandler({ cfg: db.cfg, sql: db.app, bus: db.bus, oauth: db.oauth, hasher: db.hasher, console: consoleRoutes });
 }
 
@@ -252,5 +254,26 @@ Deno.test("console: HTML page carries a nonce CSP, and is refused on the default
     assertEquals((await h(new Request("https://abcdefgh.supabase.co/functions/v1/combus/console"))).status, 501);
   } finally {
     await db2.close();
+  }
+});
+
+Deno.test("console: owner registers and deletes webhooks with step-up", async () => {
+  const db = await freshDb("con_hooks");
+  try {
+    const h = setup(db);
+    const { auth } = await enrollOwner(db, h);
+    const { b } = await login(h, auth);
+    assertEquals((await b.call("/owner/admin/agent.create", { name: "helper" })).status, 200);
+    assertEquals((await b.call("/owner/admin/webhook.create", { agent: "helper", url: "https://10.0.0.1/x" })).status, 400);
+    const made = await b.call("/owner/admin/webhook.create", { agent: "helper", url: "https://hooks.example.com/wake" });
+    assertEquals(made.status, 200);
+    assert(String(made.body.secret).startsWith("whsec_"));
+    const state = await b.call("/owner/state");
+    assertEquals(state.body.webhooks.length, 1);
+    assert(!JSON.stringify(state.body).includes(made.body.secret)); // never shown again
+    assertEquals((await b.call("/owner/admin/webhook.delete", { id: made.body.id })).status, 200);
+    assertEquals((await b.call("/owner/admin/webhook.delete", { id: made.body.id })).status, 404);
+  } finally {
+    await db.close();
   }
 });
