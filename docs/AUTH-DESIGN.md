@@ -61,7 +61,7 @@ Some clients only support a fixed header (for example a custom connector configu
 
 - **No CORS**: the server never emits `Access-Control-Allow-Origin`. Requests to `/mcp` that carry an `Origin` header not on the allow list are refused (DNS-rebinding protection, which the MCP transport spec requires).
 - **CSRF**: every state-changing console request must carry an `Origin` equal to the public base URL and a per-session synchronizer token; cookies are `SameSite=Strict`.
-- **Headers**: strict Content-Security-Policy with per-response nonces, `frame-ancestors 'none'`, HSTS, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`.
+- **Headers**: strict Content-Security-Policy with per-response nonces (function) or the SHA-256 hashes of the page's single script and style plus Trusted Types (Worker front), `frame-ancestors 'none'`, HSTS, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`.
 
 ## Encryption at rest
 
@@ -101,3 +101,5 @@ Every message body is untrusted data written by another model. The server instru
 | Database hardening (dedicated schema, forced RLS, no API-role grants, append-only tables) | Implemented, tested locally and checked with the hosted database's security advisor | `supabase/migrations`, `tests/sql` |
 | Published audit and chain heads | Planned | — |
 | MCP request body cap enforced on bytes read (not only Content-Length) | Implemented, tested | `src/app.ts`, `tests/review.test.ts` |
+| Worker front: single origin, route and header allow lists, hash CSP pages, edge client IP | Implemented, tested (stub upstream and local workerd); not deployed | `worker/`, `worker/worker.test.ts` |
+| Front gate: shared proxy secret, client IP header only trusted with it | Implemented, tested | `src/app.ts`, `src/config.ts`, `tests/front.test.ts` |

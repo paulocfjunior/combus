@@ -29,6 +29,8 @@ Read [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md), [docs/THREAT-MODEL.md](docs/THR
 
 - `supabase/migrations/`: database schema (dedicated `combus` schema, forced RLS, append-only history).
 - `supabase/functions/combus/`: the server (Deno, runs as a Supabase Edge Function or any Deno host).
+- `worker/`: the Cloudflare Worker front (single public origin, console pages, keep-alive cron).
+- `keepalive/`: macOS LaunchAgent backup for the keep-alive.
 - `scripts/`: owner bootstrap code and agent key minting.
 - `tests/sql/`, `scripts/test-db.sh`: database hardening tests.
 
@@ -44,7 +46,16 @@ cd supabase/functions/combus
 COMBUS_TEST_PGHOST=/path/to/socket/dir deno test --allow-env --allow-net --allow-read --allow-run --allow-write=/path/to/socket/dir tests/
 ```
 
+Worker front and keep-alive script (no database or network needed):
+
+```sh
+cd worker && deno test worker.test.ts
+sh keepalive/test.sh
+```
+
 ## Deploying
+
+Step by step: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 See "Hosting plan" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short: apply the migrations, give the `combus_app` role a password out of band, set the five required secrets, deploy the function with JWT verification off, and either mint agent keys (default platform domain) or put a front with its own host in place and enroll a passkey.
 
