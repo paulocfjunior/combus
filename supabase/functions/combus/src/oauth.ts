@@ -305,11 +305,14 @@ export class OAuth {
         expiresAt: Math.floor(new Date(t.expires_at).getTime() / 1000) };
     }
     if (token.startsWith("cbak_")) {
-      const [k] = await this.sql`update combus.agent_keys k set last_used_at = now()
-        from combus.agents a where a.id = k.agent_id and k.key_hash = ${await this.hasher.hash(token)}
-          and k.revoked_at is null and k.expires_at > now() and a.status = 'active'
-        returning k.id, k.scopes, k.expires_at, a.id as agent_id, a.name`;
+      const [k] = await this.sql`select k.id, k.scopes, k.expires_at, k.last_used_at, a.id as agent_id, a.name
+        from combus.agent_keys k join combus.agents a on a.id = k.agent_id
+        where k.key_hash = ${await this.hasher.hash(token)} and k.revoked_at is null and k.expires_at > now() and a.status = 'active'`;
       if (!k) return null;
+      // A write per call would churn the row; a minute of precision is enough for "last used".
+      if (!k.last_used_at || Date.now() - new Date(k.last_used_at).getTime() > 60_000) {
+        await this.sql`update combus.agent_keys set last_used_at = now() where id = ${k.id}`;
+      }
       return { actor: { kind: "agent", agentId: k.agent_id, name: k.name, scopes: k.scopes, credentialRef: "key:" + k.id },
         expiresAt: Math.floor(new Date(k.expires_at).getTime() / 1000) };
     }

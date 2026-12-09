@@ -20,6 +20,7 @@ export const LIMITS = { bodyBytes: 16_384, topic: 120, recipients: 50, pageMax: 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
 const KEY_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+const IDEM_RE = /^[A-Za-z0-9_.:-]{8,64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface MessageView {
@@ -203,6 +204,7 @@ export class Bus {
   // ------------------------------------------------------------------ messages
   async send(actor: Actor, input: {
     space: string; to: string[]; body: string; kind?: MessageKind; topic?: string; needs_reply?: boolean; reply_to?: number | null;
+    idempotency_key?: string | null;
   }) {
     this.requireScope(actor, "bus:write");
     const kind = input.kind ?? "fyi";
@@ -214,6 +216,8 @@ export class Bus {
     const to = [...new Set((input.to ?? []).map((t) => String(t).trim().toLowerCase()))];
     if (to.length === 0 || to.length > LIMITS.recipients) throw new BusError("invalid", "give 1-50 recipients, or [\"*\"] for every member");
     const needsReply = input.needs_reply ?? kind === "ask";
+    const idemKey = input.idempotency_key ?? null;
+    if (idemKey !== null && !IDEM_RE.test(idemKey)) throw new BusError("invalid", "idempotency_key is 8-64 chars of A-Z, a-z, 0-9, _ . : or -");
 
     return await this.sql.begin(async (tx) => {
       const s = await this.memberSpace(tx, actor, input.space);
@@ -233,9 +237,17 @@ export class Bus {
       const me = actor.kind === "agent" ? actor.agentId : null;
       recipientIds = recipientIds.filter((id) => id !== me);
 
-      // Allocating the seq takes a row lock on the space, which also serialises the hash chain.
-      const [head] = await tx`update combus.spaces set message_seq = message_seq + 1 where id = ${s.id} returning message_seq, head_hash`;
-      const seq = Number(head.message_seq);
+      // Locking the space row serialises seq allocation, the hash chain and the idempotency check.
+      const [head] = await tx`select message_seq, head_hash from combus.spaces where id = ${s.id} for update`;
+      if (idemKey !== null) {
+        const [dup] = await tx`select id, seq, thread_root from combus.messages
+          where space_id = ${s.id} and author_name = ${actorName(actor)} and idempotency_key = ${idemKey}`;
+        if (dup) {
+          return { space: s.slug as string, seq: Number(dup.seq), id: dup.id as string,
+            thread_root: dup.thread_root != null ? Number(dup.thread_root) : null, recipients: null, webhooks: null, duplicate: true };
+        }
+      }
+      const seq = Number(head.message_seq) + 1;
       let threadRoot: number | null = null;
       if (input.reply_to != null) {
         const [parent] = await tx`select seq, thread_root from combus.messages where space_id = ${s.id} and seq = ${input.reply_to}`;
@@ -254,17 +266,18 @@ export class Bus {
       const sig = await this.attestor.sign(hash);
       const { ct, keyId } = await this.cipher.encrypt(input.body, "msg:" + id);
       await tx`insert into combus.messages (id, space_id, seq, author_agent_id, author_name, credential_ref, kind, needs_reply,
-          topic, reply_to, thread_root, recipients, body_ct, body_key_id, body_sha256, created_at, prev_hash, hash, sig)
+          topic, reply_to, thread_root, recipients, body_ct, body_key_id, body_sha256, created_at, prev_hash, hash, sig, idempotency_key)
         values (${id}, ${s.id}, ${seq}, ${me}, ${actorName(actor)}, ${actor.credentialRef}, ${kind}, ${needsReply},
-          ${topic}, ${input.reply_to ?? null}, ${threadRoot}, ${to}, ${ct}, ${keyId}, ${bodySha}, ${createdAt}, ${prev}, ${hash}, ${sig})`;
-      await tx`update combus.spaces set head_hash = ${hash} where id = ${s.id}`;
+          ${topic}, ${input.reply_to ?? null}, ${threadRoot}, ${to}, ${ct}, ${keyId}, ${bodySha}, ${createdAt}, ${prev}, ${hash}, ${sig}, ${idemKey})`;
+      await tx`update combus.spaces set message_seq = ${seq}, head_hash = ${hash} where id = ${s.id}`;
       if (recipientIds.length) {
-        await tx`insert into combus.receipts (message_id, agent_id) select ${id}::uuid, unnest(${recipientIds}::uuid[])`;
+        await tx`insert into combus.receipts (message_id, agent_id, awaiting_reply)
+          select ${id}::uuid, unnest(${recipientIds}::uuid[]), ${needsReply}`;
       }
       if (input.reply_to != null && me) {
         // Replying acknowledges the parent for the replier.
         await tx`update combus.receipts r set acked_at = coalesce(r.acked_at, now()), read_at = coalesce(r.read_at, now()),
-            delivered_at = coalesce(r.delivered_at, now())
+            delivered_at = coalesce(r.delivered_at, now()), awaiting_reply = false
           from combus.messages m where m.id = r.message_id and m.space_id = ${s.id} and m.seq = ${input.reply_to} and r.agent_id = ${me}`;
       }
       // Wake-ups carry ids only, never content.
@@ -276,12 +289,12 @@ export class Bus {
         await tx`insert into combus.webhook_deliveries (webhook_id, event, payload) values (${h.id}, 'message.created',
           ${tx.json({ type: "message.created", space: s.slug, seq, recipient: h.name, needs_reply: needsReply })})`;
       }
-      return { space: s.slug as string, seq, id, thread_root: threadRoot, recipients: recipientIds.length, webhooks: hooks.length };
+      return { space: s.slug as string, seq, id, thread_root: threadRoot, recipients: recipientIds.length, webhooks: hooks.length, duplicate: false };
     });
   }
 
   /** Unread messages addressed to the caller, oldest first. Stamps them delivered (not read). */
-  async checkInbox(actor: Actor, opts: { space?: string; limit?: number } = {}) {
+  async checkInbox(actor: Actor, opts: { space?: string; limit?: number; mark_read?: boolean } = {}) {
     if (actor.kind !== "agent") throw new BusError("forbidden", "only agents have an inbox");
     this.requireScope(actor, "bus:read");
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), LIMITS.pageMax);
@@ -293,8 +306,14 @@ export class Bus {
       order by m.created_at, m.seq limit ${limit + 1}`;
     const page = rows.slice(0, limit);
     if (page.length) {
-      await this.sql`update combus.receipts set delivered_at = now()
-        where agent_id = ${actor.agentId} and delivered_at is null and message_id = any(${page.map((r) => r.id)}::uuid[])`;
+      const ids = page.map((r) => r.id);
+      if (opts.mark_read) {
+        await this.sql`update combus.receipts set delivered_at = coalesce(delivered_at, now()), read_at = now()
+          where agent_id = ${actor.agentId} and read_at is null and message_id = any(${ids}::uuid[])`;
+      } else {
+        await this.sql`update combus.receipts set delivered_at = now()
+          where agent_id = ${actor.agentId} and delivered_at is null and message_id = any(${ids}::uuid[])`;
+      }
     }
     return { messages: await this.views(page), more: rows.length > limit };
   }
@@ -354,9 +373,7 @@ export class Bus {
     const rows = await this.sql`select m.*, s.slug from combus.receipts r join combus.messages m on m.id = r.message_id
         join combus.spaces s on s.id = m.space_id
         join combus.space_members sm on sm.space_id = s.id and sm.agent_id = r.agent_id
-      where r.agent_id = ${actor.agentId} and m.needs_reply and r.acked_at is null
-        and not exists (select 1 from combus.messages x where x.space_id = m.space_id and x.reply_to = m.seq
-                        and x.author_agent_id = ${actor.agentId})
+      where r.agent_id = ${actor.agentId} and r.awaiting_reply
       order by m.created_at limit ${LIMITS.pageMax}`;
     return { asks: await this.views(rows) };
   }
@@ -404,11 +421,16 @@ export class Bus {
   }
 
   // ------------------------------------------------------------------ tasks
-  private async taskInSpace(tx: Sql | Tx, actor: Actor, slug: string, taskId: string) {
+  /** With lock=true (inside a transaction) the task row stays locked until commit, so the
+   *  ownership check and the write that follows cannot interleave with another change. */
+  private async taskInSpace(tx: Sql | Tx, actor: Actor, slug: string, taskId: string, lock = false) {
     const s = await this.memberSpace(tx, actor, slug);
     if (typeof taskId !== "string" || !UUID_RE.test(taskId)) throw new BusError("invalid", "invalid task id");
-    const [t] = await tx`select t.*, a.name as owner_name from combus.tasks t left join combus.agents a on a.id = t.owner_agent_id
-      where t.id = ${taskId} and t.space_id = ${s.id}`;
+    const [t] = lock
+      ? await tx`select t.*, a.name as owner_name from combus.tasks t left join combus.agents a on a.id = t.owner_agent_id
+          where t.id = ${taskId} and t.space_id = ${s.id} for update of t`
+      : await tx`select t.*, a.name as owner_name from combus.tasks t left join combus.agents a on a.id = t.owner_agent_id
+          where t.id = ${taskId} and t.space_id = ${s.id}`;
     if (!t) throw new BusError("not_found", "no such task");
     return { s, t };
   }
@@ -453,16 +475,19 @@ export class Bus {
     });
   }
 
-  async listTasks(actor: Actor, slug: string, filter: { status?: string; owner?: string } = {}) {
+  async listTasks(actor: Actor, slug: string, filter: { status?: string; owner?: string; limit?: number } = {}) {
     this.requireScope(actor, "bus:read");
     const s = await this.memberSpace(this.sql, actor, slug);
     const status = filter.status ?? null;
     const owner = filter.owner ?? null;
-    const rows = await this.sql`select t.*, a.name as owner_name from combus.tasks t left join combus.agents a on a.id = t.owner_agent_id
+    const limit = Math.min(Math.max(filter.limit ?? 50, 1), LIMITS.pageMax);
+    // Most recently changed first, so new work is never hidden behind old closed tasks.
+    const rows = await this.sql`select t.id, t.title, t.status, t.definition_of_done, t.created_by, t.version, t.updated_at,
+        a.name as owner_name from combus.tasks t left join combus.agents a on a.id = t.owner_agent_id
       where t.space_id = ${s.id} and (${status}::text is null or t.status = ${status}::text)
         and (${owner}::text is null or a.name = ${owner}::text)
-      order by t.created_at limit ${LIMITS.pageMax}`;
-    return { tasks: rows.map((t) => this.taskView(t, null)) };
+      order by t.updated_at desc limit ${limit + 1}`;
+    return { tasks: rows.slice(0, limit).map((t) => this.taskView(t, null)), more: rows.length > limit };
   }
 
   async getTask(actor: Actor, slug: string, taskId: string) {
@@ -482,7 +507,7 @@ export class Bus {
     if (actor.kind !== "agent") throw new BusError("forbidden", "only agents claim tasks");
     this.requireScope(actor, "tasks:write");
     return await this.sql.begin(async (tx) => {
-      const { t } = await this.taskInSpace(tx, actor, slug, taskId);
+      const { t } = await this.taskInSpace(tx, actor, slug, taskId, true);
       const [u] = await tx`update combus.tasks set status = 'claimed', owner_agent_id = ${actor.agentId}, updated_at = now(), version = version + 1
         where id = ${t.id} and status = 'open' and owner_agent_id is null returning version`;
       if (!u) throw new BusError("conflict", t.owner_name ? "already owned by " + t.owner_name : "task is " + t.status);
@@ -495,7 +520,7 @@ export class Bus {
   async releaseTask(actor: Actor, slug: string, taskId: string, note = "") {
     this.requireScope(actor, "tasks:write");
     return await this.sql.begin(async (tx) => {
-      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId);
+      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId, true);
       if (!(await this.mayManageTask(tx, actor, s.id, t))) throw new BusError("forbidden", "only the task owner or a space admin can release it");
       if (!["claimed", "blocked"].includes(t.status)) throw new BusError("conflict", "task is " + t.status);
       await tx`update combus.tasks set status = 'open', owner_agent_id = null, updated_at = now(), version = version + 1 where id = ${t.id}`;
@@ -510,7 +535,7 @@ export class Bus {
     this.requireScope(actor, "tasks:write");
     if (note.length > 1000) throw new BusError("invalid", "note is limited to 1000 characters");
     const res = await this.sql.begin(async (tx) => {
-      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId);
+      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId, true);
       if (!(await this.mayManageTask(tx, actor, s.id, t))) throw new BusError("forbidden", "only the task owner or a space admin can hand it off");
       if (["done", "cancelled"].includes(t.status)) throw new BusError("conflict", "task is " + t.status);
       const toId = await this.memberAgent(tx, s.id, to);
@@ -528,12 +553,23 @@ export class Bus {
     return { id: res.id, status: "claimed", owner: to, notified_seq: notified };
   }
 
+  /** A note in a task's history, shown by task_get. Any member may add one; it wakes nobody. */
+  async noteTask(actor: Actor, slug: string, taskId: string, note: string) {
+    this.requireScope(actor, "tasks:write");
+    if (typeof note !== "string" || !note.trim() || note.length > 1000) throw new BusError("invalid", "note is 1-1000 characters");
+    const { t } = await this.taskInSpace(this.sql, actor, slug, taskId);
+    const [{ n }] = await this.sql`select count(*)::int as n from combus.task_events where task_id = ${t.id}`;
+    if (n >= 500) throw new BusError("conflict", "this task's history is full; start a new task");
+    await this.sql`insert into combus.task_events (task_id, actor, action, note) values (${t.id}, ${actorName(actor)}, 'note', ${note})`;
+    return { id: t.id as string, noted: true };
+  }
+
   async updateTask(actor: Actor, slug: string, taskId: string, status: string, note = "") {
     this.requireScope(actor, "tasks:write");
     if (!["blocked", "done", "cancelled", "claimed"].includes(status)) throw new BusError("invalid", "status must be claimed, blocked, done or cancelled");
     if (note.length > 1000) throw new BusError("invalid", "note is limited to 1000 characters");
     return await this.sql.begin(async (tx) => {
-      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId);
+      const { s, t } = await this.taskInSpace(tx, actor, slug, taskId, true);
       if (["done", "cancelled"].includes(t.status)) throw new BusError("conflict", "task is already " + t.status);
       if (!t.owner_agent_id && status !== "cancelled") throw new BusError("conflict", "claim the task first");
       if (!(await this.mayManageTask(tx, actor, s.id, t))) throw new BusError("forbidden", "only the task owner or a space admin can change it");

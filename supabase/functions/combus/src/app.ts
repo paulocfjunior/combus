@@ -67,6 +67,34 @@ export function relativePath(url: URL, cfg: Config): string {
   return p || "/";
 }
 
+const MCP_MAX_BODY = 64 * 1024;
+
+/** Reads at most max bytes of the body; null when it is larger. */
+export async function readCapped(req: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(req.headers.get("content-length") ?? "0") > max) return null;
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}
+
 async function readForm(req: Request): Promise<URLSearchParams> {
   const ct = req.headers.get("content-type") ?? "";
   if (!ct.startsWith("application/x-www-form-urlencoded")) throw new OAuthError("invalid_request", "use application/x-www-form-urlencoded");
@@ -116,7 +144,6 @@ export function authServerMetadata(cfg: Config) {
     revocation_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
     scopes_supported: [...SCOPES],
     authorization_response_iss_parameter_supported: true,
-    service_documentation: "https://github.com/",
   };
 }
 
@@ -140,7 +167,8 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
     return !(await rateLimit(sql, Array.from(h.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""), limit, windowS));
   };
 
-  return async (req: Request): Promise<Response> => {
+  return async (incoming: Request): Promise<Response> => {
+    let req = incoming;
     const url = new URL(req.url);
     const path = relativePath(url, cfg);
     const ip = clientIp(req, cfg);
@@ -224,8 +252,10 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         if (!who) return unauthorized("invalid_token");
         const actorKey = who.actor.kind === "agent" ? who.actor.agentId : "owner";
         if (await limited("mcp:" + actorKey, 120, 60)) return json({ error: "rate_limited" }, 429, { "retry-after": "60" });
-        const len = Number(req.headers.get("content-length") ?? "0");
-        if (len > 64 * 1024) return json({ error: "payload_too_large" }, 413);
+        // Cap the body by what is actually read, not by Content-Length (absent with chunked encoding).
+        const body = await readCapped(req, MCP_MAX_BODY);
+        if (body === null) return json({ error: "payload_too_large" }, 413);
+        req = new Request(req.url, { method: req.method, headers: req.headers, body });
         await bus.touch(who.actor);
         const server = buildMcpServer(bus, who.actor);
         const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
