@@ -6,6 +6,7 @@ import { SecretHasher } from "./crypto.ts";
 import type { Sql } from "./db.ts";
 import { buildMcpServer } from "./mcp.ts";
 import { DEFAULT_SCOPES, OAuth, OAuthError } from "./oauth.ts";
+import { purgeExpired } from "./maintenance.ts";
 import { rateLimit } from "./ratelimit.ts";
 import { type Bus, SCOPES } from "./service.ts";
 
@@ -152,8 +153,14 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         return json(authServerMetadata(cfg), 200, { "cache-control": "public, max-age=300" });
       }
       if (req.method === "GET" && path === "/health") {
-        await sql`select 1`;
+        // A small write, so keep-alive pings count as real database activity; also rate limited.
+        if (await limited("health:" + ip, 30, 60)) return json({ error: "slow_down" }, 429);
         kick();
+        // At most about once an hour, clear expired short-lived rows.
+        if (!(await limited("maintenance", 1, 3600))) {
+          const p = purgeExpired(sql).catch((e) => console.error("maintenance failed", e instanceof Error ? e.name : "unknown"));
+          (deps.background ?? (() => {}))(p);
+        }
         return json({ ok: true });
       }
 

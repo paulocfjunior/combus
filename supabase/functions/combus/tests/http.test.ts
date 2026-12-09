@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "@std/assert";
 import { createHandler } from "../src/app.ts";
 import { b64url, randomBytes, sha256 } from "../src/crypto.ts";
+import { purgeExpired } from "../src/maintenance.ts";
 import { freshDb, type TestDb } from "./helpers.ts";
 
 function handlerFor(db: TestDb) {
@@ -131,6 +132,30 @@ Deno.test("http: token endpoint errors are OAuth-shaped and authorize respects t
       code_challenge: b64url(randomBytes(32)), code_challenge_method: "S256", resource: base + "/mcp" });
     const az = await h(new Request(base + "/oauth/authorize?" + q));
     assertEquals(az.status, 501); // default supabase domain cannot render the consent page
+  } finally {
+    await db.close();
+  }
+});
+
+Deno.test("maintenance: expired short-lived rows are purged, history is kept", async () => {
+  const db = await freshDb("maint");
+  try {
+    await db.admin.unsafe("insert into combus.webauthn_challenges (ceremony, challenge, expires_at) values ('authenticate', 'x', now() - interval '2 hours'), ('authenticate', 'y', now() + interval '5 minutes')");
+    await db.oauth.registerClient({ client_name: "Old", redirect_uris: ["https://client.example.test/cb"] }, null);
+    await db.admin.unsafe("update combus.oauth_clients set pending_expires_at = now() - interval '1 minute'");
+    const n = await purgeExpired(db.app);
+    assertEquals([n.webauthn_challenges, n.pending_clients], [1, 1]);
+    const [{ c }] = await db.admin.unsafe("select count(*)::int as c from combus.webauthn_challenges");
+    assertEquals(c, 1);
+    const h = handlerFor(db);
+    const bg: Promise<unknown>[] = [];
+    const h2 = createHandler({ cfg: db.cfg, sql: db.app, bus: db.bus, oauth: db.oauth, hasher: db.hasher, background: (p) => bg.push(p) });
+    assertEquals((await h2(new Request(BASE + "/health"))).status, 200);
+    assertEquals(bg.length, 1); // maintenance ran once
+    assertEquals((await h2(new Request(BASE + "/health"))).status, 200);
+    assertEquals(bg.length, 1); // and not again within the hour
+    await Promise.all(bg);
+    assertEquals((await h(new Request(BASE + "/health"))).status, 200);
   } finally {
     await db.close();
   }
