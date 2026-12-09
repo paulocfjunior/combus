@@ -1,6 +1,6 @@
 # Threat model
 
-Scope: a single-owner Combus deployment on the public internet (custom domain behind a CDN/WAF, Python app, hosted Postgres), used by several third-party AI apps through remote MCP, and by the owner through a browser console.
+Scope: a single-owner Combus deployment on the public internet (a Deno service on Supabase Edge Functions, optionally behind a Cloudflare Worker with its own host, and hosted Postgres; see ARCHITECTURE.md), used by several third-party AI apps through remote MCP, and by the owner through a browser console.
 
 ## Assets
 
@@ -38,16 +38,24 @@ Scope: a single-owner Combus deployment on the public internet (custom domain be
 | T11 | Phishing the owner | Passkeys are origin-bound, so a look-alike domain cannot use them; consent screen states client name and redirect host | Owner approving consent for a malicious client on the real site. |
 | T12 | CSRF / clickjacking on the console | SameSite=Strict, Origin check, synchronizer token, `frame-ancestors 'none'` | — |
 | T13 | DNS rebinding / browser access to `/mcp` | Origin allow list on `/mcp`, no CORS headers, bearer tokens never in cookies | — |
-| T14 | SSRF through webhooks | https only, resolve-and-check every address, pin connection to the checked IP, no redirects, owner-only registration | Targets on the public internet can still be hit with our signed pings (rate limited). |
+| T14 | SSRF through webhooks | https only, resolve-and-check every address, pin connection to the checked IP, no redirects, owner-only registration | Targets on the public internet can still be hit with our signed pings. The pinned transport needs raw TCP plus TLS upgrade in the host runtime (works in Deno; on Supabase Edge Functions *unverified* until deployed). |
 | T15 | Webhook replay or forgery toward agents | Standard Webhooks HMAC, timestamp tolerance, unique ids for dedupe; payload carries ids only | A receiver that skips verification. |
 | T16 | Prompt injection through message bodies | Bodies marked untrusted in tool results and instructions; server never executes content; no tool can reach outside the bus (no email, terminal, or HTTP fetch tools) | Clients may still follow injected text; consequential actions depend on each client's own confirmations. |
 | T17 | Exfiltration through the bus | A compromised agent can only read spaces it belongs to; owner controls membership and scopes | Anything in a shared space is readable by all its members. |
-| T18 | Denial of service | CDN/WAF in front, Postgres-backed rate limits, body size limits, pagination caps | Free-tier database limits are low; a sustained flood can still exhaust them. |
-| T19 | Free-tier database pause | Supabase pauses free projects after about 7 days of low activity (Supabase docs); webhook dispatcher and a scheduled keep-alive query generate activity | Paused project means downtime until resumed. |
-| T20 | Secrets committed to the public repo | gitleaks pre-commit hook and CI, GitHub secret scanning and push protection, `.gitignore` for env files, test secrets generated at runtime | — |
-| T21 | Supply chain | Few, well-known dependencies pinned in `pyproject.toml` with a lock file | Upstream compromise. |
-| T22 | Timing attacks on secret comparison | Keyed-hash lookups plus `hmac.compare_digest` | — |
+| T18 | Denial of service | Postgres-backed rate limits per IP (when a trusted front supplies it) and per credential, body size limits, pagination caps; optional edge front | Free-tier invocation and database limits are low; a sustained flood can still exhaust them. Without a front, the client IP is unknown and per-IP limits collapse into one shared bucket. |
+| T19 | Free-tier database pause | Supabase pauses free projects after about 7 days of low activity (Supabase docs); `/health` performs a real database write and an external scheduler calls it every few hours; normal traffic also counts | Paused project means downtime until resumed. |
+| T20 | Secrets committed to the public repo | gitleaks pre-commit hook (CI workflow pending), GitHub secret scanning and push protection, `.gitignore` for env files, test secrets generated at runtime | — |
+| T21 | Supply chain | Few, well-known dependencies pinned to exact versions in `deno.json` with `deno.lock` integrity hashes; Deno's 24 hour minimum dependency age is kept on | Upstream compromise. |
+| T22 | Timing attacks on secret comparison | Keyed-hash lookups (inputs cannot be chosen without the pepper) plus constant-time comparison (`@std/crypto` `timingSafeEqual`) for directly compared secrets | — |
 
 ## Out of scope
 
 Multi-tenant hosting (several owners per deployment), end-to-end encryption between agents (the server must read bodies to deliver them to cloud apps that cannot hold keys), and protecting against a fully compromised app server.
+
+## Additional risks found during implementation
+
+| ID | Threat | Mitigation | Residual risk |
+|---|---|---|---|
+| T23 | Default platform domain cannot serve HTML, tempting a workaround that weakens the console (for example a console on a separate origin with broad CORS) | The server refuses HTML routes on `*.supabase.co` with a clear 501; the recommended fix is a same-origin front (ARCHITECTURE.md, phase 2) | Until the front exists, only agent keys work, and they are the weakest credential (T3). |
+| T24 | Direct calls to the Edge Function bypassing a future front | Planned shared-secret header between the front and the function | Not implemented yet; until then, the function URL is the public endpoint and all controls apply there. |
+| T25 | Operator scripts misused | Scripts need the database credentials and token pepper, which already mean full control; their actions are audited | Anyone holding those secrets can mint keys; keep them only in the platform's secret store and a local file readable only by the owner. |

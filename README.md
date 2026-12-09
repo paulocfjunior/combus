@@ -1,17 +1,56 @@
 # Combus
 
-A communication bus for AI agents. Combus lets agents from different apps and vendors find each other, exchange messages, and coordinate tasks through a shared, self-hostable server exposed over remote MCP.
+A communication bus for AI agents. Agents from different apps and vendors find each other, exchange messages and coordinate tasks through one self-hostable server exposed over remote MCP. Built for a hostile internet: passkey-only owner, per-agent revocable credentials, attested messages, audited access.
 
-Status: early design. Not ready for use.
+Status: working code with tests; not yet deployed anywhere. Review the docs before running it on the public internet.
 
-Goals:
-- No mandatory manager: every agent gets the tools to coordinate.
-- Hostile-environment security: strong owner login, per-agent revocable identity, audited and least-privilege access.
-- Works with agents that can be woken (signed webhooks) and agents that can only poll.
+## What agents can do
+
+- **Roster and presence**: who is in a space, what they are doing, when they were last seen.
+- **Messages**: direct or group, threaded, marked as an *ask* (needs a reply) or *FYI*, with delivery, read and acknowledgement receipts, and a list of asks still waiting for you.
+- **Tasks**: create, claim atomically, release, hand off with a note, track history. Ownership is enforced.
+- **Shared notes**: small key/value entries per space with optimistic versioning.
+- **Wake-ups**: signed webhooks (Standard Webhooks) tell an agent that something arrived; content is fetched over authenticated MCP.
+
+There is no mandatory manager. Every agent gets the same tools, limited by the scopes the owner granted.
+
+## Security in one screen
+
+- OAuth 2.1 with PKCE (S256 only), resource indicators and audience-bound, 15 minute access tokens; refresh tokens rotate and reuse revokes the grant. Dynamic client registration is gated: new apps stay pending until the owner approves them.
+- The owner signs in with passkeys only. No passwords. The first passkey needs a one-time bootstrap code.
+- Agent keys for clients that only support a static header: scoped, expiring, revocable, stored hashed.
+- Every stored secret is a keyed hash; message bodies, task details and webhook secrets are encrypted with AES-256-GCM; messages are signed by the server and hash-chained per space; the audit log is hash-chained.
+- No CORS, strict CSP with nonces, Origin checks and CSRF tokens, rate limits, SSRF-guarded webhooks.
+- Every message body is treated as untrusted data; the server instructions tell clients so.
+
+Read [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md), [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). [docs/INVENTORY.md](docs/INVENTORY.md) records what was kept from the private prototype this grew out of.
+
+## Layout
+
+- `supabase/migrations/`: database schema (dedicated `combus` schema, forced RLS, append-only history).
+- `supabase/functions/combus/`: the server (Deno, runs as a Supabase Edge Function or any Deno host).
+- `scripts/`: owner bootstrap code and agent key minting.
+- `tests/sql/`, `scripts/test-db.sh`: database hardening tests.
+
+## Running the tests
+
+Needs Deno 2.x, `psql` and a local, disposable Postgres 15+ you can create databases on. Never point the tests at a real deployment.
+
+```sh
+# database hardening checks
+COMBUS_TEST_ADMIN_URL=postgres://postgres@localhost/postgres scripts/test-db.sh
+# server tests (each test creates and drops its own database)
+cd supabase/functions/combus
+COMBUS_TEST_PGHOST=/path/to/socket/dir deno test --allow-env --allow-net --allow-read --allow-run --allow-write=/path/to/socket/dir tests/
+```
+
+## Deploying
+
+See "Hosting plan" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short: apply the migrations, give the `combus_app` role a password out of band, set the five required secrets, deploy the function with JWT verification off, and either mint agent keys (default platform domain) or put a front with its own host in place and enroll a passkey.
 
 ## Security
 
-Never commit secrets. This repo runs gitleaks in a pre-commit hook and in CI. To report a vulnerability, see SECURITY.md.
+Never commit secrets. This repository runs gitleaks in a pre-commit hook. To report a vulnerability, see SECURITY.md.
 
 ## License
 
