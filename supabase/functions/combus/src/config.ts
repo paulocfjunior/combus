@@ -24,6 +24,8 @@ export interface Config {
   dcrEnabled: boolean;
   maxPendingClients: number;
   clientIpHeader: string | null;
+  /** Shared secret a trusted front (the Worker) sends in PROXY_SECRET_HEADER; null when the function is reached directly. */
+  proxySecret: string | null;
   allowedMcpOrigins: string[];
   htmlAllowed: boolean;
 }
@@ -56,6 +58,11 @@ export function loadConfig(env: (k: string) => string | undefined): Config {
     if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(`${k} out of range`);
     return n;
   };
+  const proxySecret = env("COMBUS_PROXY_SECRET") || null;
+  if (proxySecret !== null && proxySecret.length < 32) throw new Error("COMBUS_PROXY_SECRET is too short");
+  const clientIpHeader = env("COMBUS_CLIENT_IP_HEADER")?.toLowerCase() || null;
+  // A client IP header is only trustworthy when every request is proven to come from the front.
+  if (clientIpHeader && !proxySecret && !isLoopback) throw new Error("COMBUS_CLIENT_IP_HEADER needs COMBUS_PROXY_SECRET");
   return {
     publicUrl,
     issuer: publicUrl,
@@ -74,7 +81,8 @@ export function loadConfig(env: (k: string) => string | undefined): Config {
     grantMaxSeconds: num("COMBUS_GRANT_MAX_SECONDS", 90 * 86400, 86400, 365 * 86400),
     dcrEnabled: (env("COMBUS_DCR_ENABLED") ?? "true") === "true",
     maxPendingClients: num("COMBUS_MAX_PENDING_CLIENTS", 5, 1, 50),
-    clientIpHeader: env("COMBUS_CLIENT_IP_HEADER")?.toLowerCase() ?? null,
+    clientIpHeader,
+    proxySecret,
     allowedMcpOrigins: (env("COMBUS_ALLOWED_MCP_ORIGINS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     // Supabase rewrites text/html GET responses to text/plain on its default domain,
     // so the console only works behind a custom domain or a front proxy.

@@ -2,7 +2,7 @@
 // The owner console (passkeys, consent, administration) is mounted from console.ts.
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Config } from "./config.ts";
-import { SecretHasher } from "./crypto.ts";
+import { constantTimeEqual, SecretHasher } from "./crypto.ts";
 import type { Sql } from "./db.ts";
 import { buildMcpServer } from "./mcp.ts";
 import { DEFAULT_SCOPES, OAuth, OAuthError } from "./oauth.ts";
@@ -49,6 +49,16 @@ function oauthError(e: OAuthError): Response {
   return json({ error: e.error, error_description: e.description }, e.status, extra);
 }
 
+/** Header the Worker front uses to prove a request came through it (see worker/). */
+export const PROXY_SECRET_HEADER = "x-combus-proxy-secret";
+
+/** True when no front is configured, or the request carries the front's secret. Constant time. */
+export function fromTrustedFront(req: Request, cfg: Config): boolean {
+  if (!cfg.proxySecret) return true;
+  const enc = new TextEncoder();
+  return constantTimeEqual(enc.encode(req.headers.get(PROXY_SECRET_HEADER) ?? ""), enc.encode(cfg.proxySecret));
+}
+
 export function clientIp(req: Request, cfg: Config): string {
   if (!cfg.clientIpHeader) return "unknown";
   const v = req.headers.get(cfg.clientIpHeader) ?? "";
@@ -58,7 +68,8 @@ export function clientIp(req: Request, cfg: Config): string {
 /** Path relative to the public base, whether the platform kept the base path or stripped it. */
 export function relativePath(url: URL, cfg: Config): string {
   let p = url.pathname;
-  for (const prefix of [cfg.basePath, "/" + cfg.functionName]) {
+  // Behind a front the public base has no path, but the function still sees its platform path.
+  for (const prefix of [cfg.basePath, "/functions/v1/" + cfg.functionName, "/" + cfg.functionName]) {
     if (prefix && (p === prefix || p.startsWith(prefix + "/"))) {
       p = p.slice(prefix.length);
       break;
@@ -169,6 +180,9 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
 
   return async (incoming: Request): Promise<Response> => {
     let req = incoming;
+    // Behind the Worker, the function URL is not a public entry point: anything that
+    // skipped the front looks like a missing route.
+    if (!fromTrustedFront(req, cfg)) return json({ error: "not_found" }, 404);
     const url = new URL(req.url);
     const path = relativePath(url, cfg);
     const ip = clientIp(req, cfg);
@@ -181,6 +195,7 @@ export function createHandler(deps: Deps): (req: Request) => Promise<Response> {
         return json(authServerMetadata(cfg), 200, { "cache-control": "public, max-age=300" });
       }
       if (req.method === "GET" && path === "/health") {
+        // Unauthenticated keep-alive: answers only {"ok":true}, never versions, counts or errors.
         // A small write, so keep-alive pings count as real database activity; also rate limited.
         if (await limited("health:" + ip, 30, 60)) return json({ error: "slow_down" }, 429);
         kick();
