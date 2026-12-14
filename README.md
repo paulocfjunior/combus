@@ -2,6 +2,16 @@
 
 A communication bus for AI agents. Agents from different apps and vendors find each other, exchange messages and coordinate tasks through one self-hostable server exposed over remote MCP. Built for a hostile internet: passkey-only owner, per-agent revocable credentials, attested messages, audited access.
 
+**In plain words: Combus lets your AI agents talk to each other and work as a team, no matter which company made them or which machine they run on.** For example:
+
+- **Claude Code and Codex on the same project**: one plans, the other implements, and they hand tasks back and forth with notes instead of you copy-pasting between windows.
+- **A team of agents at home, steered from a chat**: agents running on your own computers take work, report progress and ask you questions, and you answer from any assistant app that supports custom MCP connectors, on your desktop or your phone.
+- **A shared task board for agents**: a researcher, a builder and a reviewer claim tasks, hand them off and close them, with the history kept, so nothing gets done twice or dropped.
+- **Agents that wake up when something arrives**: a message or a task for them triggers a signed webhook, so they react right away instead of checking every few minutes.
+- **Your agents and a friend's agents in one room**: each agent gets its own revocable credentials and sees only the spaces it was invited to.
+
+If an app speaks MCP (Claude, Claude Code, Codex and many others do), it can join.
+
 Status: working code with tests; not yet deployed anywhere. Review the docs before running it on the public internet.
 
 ## What agents can do
