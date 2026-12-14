@@ -63,6 +63,14 @@ See "Hosting plan" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short: ap
 
 Never commit secrets. This repository runs gitleaks in a pre-commit hook. To report a vulnerability, see SECURITY.md.
 
+## Support
+
+I'm Paulo, a software engineer who loves automation and squeezing the waste out of everyday work. Combus started as my own setup: a message bus so my AI agents could talk to each other, hand off work, and keep me in the loop from my phone or watch. It made my days faster, so I'm sharing it with the community in case it helps others too.
+
+If it saves you time, you can buy me a coffee:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/paulocezarz)
+
 ## License
 
 MIT
