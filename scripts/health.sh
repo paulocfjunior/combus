@@ -17,7 +17,7 @@ code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "$FN/health" || true)
 issuer=$(curl -s -m 30 "$W/.well-known/oauth-authorization-server" | grep -o '"issuer":"[^"]*"' || true)
 [ "$issuer" = "\"issuer\":\"$W\"" ] && ok "issuer is $W" || bad "issuer is ${issuer:-missing}, expected \"issuer\":\"$W\""
 
-hdrs=$(curl -sI -m 30 "$W/console" || true)
+hdrs=$(curl -s -m 30 -D - -o /dev/null "$W/console" || true)
 echo "$hdrs" | grep -qi '^content-type: *text/html' && ok "/console is text/html" || bad "/console content-type is not text/html"
 echo "$hdrs" | grep -i '^content-security-policy:' | grep -q "script-src 'sha256-" && ok "/console has a sha256 CSP" || bad "/console CSP has no sha256 script hash"
 

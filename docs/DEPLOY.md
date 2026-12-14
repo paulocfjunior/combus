@@ -4,6 +4,29 @@ This is the exact sequence for a Supabase Free project behind a Cloudflare Worke
 
 Checked against vendor docs on 2026-12-09: [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/), [Observability pricing](https://developers.cloudflare.com/observability/pricing/), [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [Edge Function limits](https://supabase.com/docs/guides/functions/limits).
 
+## Everyday use (npm scripts)
+
+Setup once per machine (Node 20+; no brew needed, the Supabase CLI, Wrangler and Deno come from `npm ci`):
+
+```sh
+npm ci
+npm run login        # supabase + wrangler login, then supabase link
+```
+
+Commands read secrets from `~/.config/combus-oss/prod.env` (must be mode 600). Override with `ENV_FILE=...`; `PROJECT_REF`, `PUBLIC_URL` and `ORIGIN_URL` can be overridden the same way.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Worker tests; function tests too when `COMBUS_TEST_PGHOST` points at a local throwaway Postgres |
+| `npm run health` | Smoke checks from step 7 against the public URL (no credentials) |
+| `npm run deploy` | Tests, then deploy the function, then the Worker |
+| `npm run deploy:function` / `npm run deploy:worker` | Deploy one side only; the Worker deploy always sets both URL vars |
+| `npm run migrate` | `supabase db push` |
+| `npm run secrets:push` | Push only the function secrets (names printed, never values); `SECRETS_PUSH_DRY_RUN=1` to preview |
+| `npm run worker:secret` | Set the Worker `PROXY_SECRET` from `COMBUS_PROXY_SECRET` |
+| `npm run bootstrap-code` | Mint a one-time owner passkey enrollment code |
+| `npm run logs` / `npm run rollback:worker` | Tail Worker logs / roll the Worker back |
+
 ## The result
 
 ```
